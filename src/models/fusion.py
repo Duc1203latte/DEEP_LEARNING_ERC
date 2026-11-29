@@ -67,17 +67,32 @@ class Fusion(nn.Module):
         self.gate = nn.Linear(d_model * 2, d_model)
         self.proj = nn.Linear(d_model * 2, d_model)
         self.norm = nn.LayerNorm(d_model)
+        # Ablation 2 (model.use_text=false): query học được thay h_t, vector học được khi thiếu audio.
+        self.q0 = nn.Parameter(torch.zeros(1, 1, d_model))
+        self.e_noaudio = nn.Parameter(torch.zeros(1, 1, d_model))
 
-    def forward(self, h_t: Tensor, A: Tensor, frame_mask: Tensor, has_audio: Tensor) -> Tensor:
+    def forward(self, A: Tensor, frame_mask: Tensor, has_audio: Tensor, h_t: Tensor = None) -> Tensor:
         """
-        h_t:        (B, N, d_model) - từ text encoder
         A:          (B, N, Fp, d_model) - từ audio encoder
         frame_mask: (B, N, Fp) bool, True = khung audio thật (output của AudioEncoder)
         has_audio:  (B, N) bool
+        h_t:        (B, N, d_model) từ text encoder, hoặc None khi model.use_text=false
+                    (ablation dòng 2 - README "Quyết định đã chốt" mục 1)
         returns:    x, (B, N, d_model)
         """
-        B, N, d_model = h_t.shape
-        Fp = A.shape[2]
+        B, N, Fp, d_model = A.shape
+
+        if h_t is None:
+            query = self.q0.expand(B * N, 1, d_model)
+            key_value = A.reshape(B * N, Fp, d_model)
+            key_mask = frame_mask.reshape(B * N, Fp)
+
+            a = self.attn(query, key_value, key_value, key_padding_mask=key_mask)
+            a = a.reshape(B, N, d_model)
+
+            no_audio = self.e_noaudio.expand(B, N, d_model)
+            a = torch.where(has_audio.unsqueeze(-1), a, no_audio)
+            return self.norm(a)
 
         if self.mode == "gated":
             query = h_t.reshape(B * N, 1, d_model)

@@ -71,10 +71,27 @@ def test_fusion_shape(mode):
     h_t, A, frame_mask, has_audio = _fake_fusion_inputs(B, N, Fp, d_model)
 
     fusion = Fusion(d_model=d_model, num_heads=4, mode=mode)
-    x = fusion(h_t, A, frame_mask, has_audio)
+    x = fusion(A, frame_mask, has_audio, h_t=h_t)
 
     assert x.shape == (B, N, d_model)
     assert torch.isfinite(x).all()
+
+
+def test_fusion_audio_only_shape():
+    # Ablation dòng 2: model.use_text=false -> h_t=None, dùng query học được q0.
+    torch.manual_seed(0)
+    B, N, Fp, d_model = 2, 3, 2, 256
+    _, A, frame_mask, has_audio = _fake_fusion_inputs(B, N, Fp, d_model)
+
+    fusion = Fusion(d_model=d_model, num_heads=4, mode="gated")
+    x = fusion(A, frame_mask, has_audio, h_t=None)
+
+    assert x.shape == (B, N, d_model)
+    assert torch.isfinite(x).all()
+
+    # câu thiếu âm thanh (b=1,n=1) phải dùng đúng vector e_noaudio đã học (sau LayerNorm)
+    expected = fusion.norm(fusion.e_noaudio.expand(1, 1, d_model)).squeeze(0).squeeze(0)
+    assert torch.allclose(x[1, 1], expected, atol=1e-5)
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="cần GPU để kiểm tra bộ nhớ/AMP")
@@ -94,7 +111,7 @@ def test_audio_fusion_amp_gpu_memory():
     torch.cuda.reset_peak_memory_stats(device)
     with torch.autocast(device_type="cuda", dtype=torch.float16):
         A, frame_mask = encoder(audio, audio_mask, has_audio, utt_mask)
-        x = fusion(h_t, A, frame_mask, has_audio)
+        x = fusion(A, frame_mask, has_audio, h_t=h_t)
 
     assert x.shape == (B, N, d_model)
     assert torch.isfinite(x.float()).all()
