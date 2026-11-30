@@ -309,6 +309,7 @@ Những điểm doc kiến trúc chưa nói rõ, nay đã chốt. Code phải th
    - `ce` là CE **có trọng số lớp**, cài bằng hàm focal với `γ = 0`, nên dòng 8 chỉ đo tác dụng của γ.
    - Chuẩn hóa chia cho số câu có nhãn |U|, không chia cho tổng α.
 6. **Chi tiết kỹ thuật.**
+   - Bias khối 5: mỗi lớp Transformer có `b_spk` (4 head × 2) và `b_dist` (4 head × 11) **riêng**, khởi tạo 0.
    - Hệ số chia attention là √d_h = 8 (d_h = 64), cho cả fusion và Transformer.
    - F đệm lên bội số của 8. Sau CNN có F/8 khung, độ dài thật là `ceil(len/8)`. BiGRU âm thanh dùng `pack_padded_sequence`.
    - Softmax có mặt nạ: ép float, `masked_fill(-inf)`, softmax, `nan_to_num(0)`. Viết một hàm `masked_softmax` dùng chung trong `src/models/common.py`, các khối gọi lại hàm đó.
