@@ -1,11 +1,4 @@
-"""Fusion (block 3) — owner: B.
-
-TODO(team, needs confirmation from kiến trúc doc): the "concat" fusion
-formula below (LayerNorm(Linear([h_t; mean-pool(A)]))) is a best guess —
-README section 7.6 only specifies that mean-pool(A) = 0 when audio is
-missing, not the exact combination with h_t. Confirm against the doc in
-README section 1 before using concat-fusion results (ablation rows 2-3).
-"""
+"""Fusion (block 3) — owner: B."""
 
 import torch
 import torch.nn as nn
@@ -69,5 +62,5 @@ class Fusion(nn.Module):
             denom = mask_f.sum(dim=2).clamp(min=1.0)  # (B,N,1)
             pooled = (A * mask_f).sum(dim=2) / denom  # (B,N,d_model)
             pooled = pooled * has_audio.unsqueeze(-1).to(pooled.dtype)  # mean-pool(A) = 0 (README mục 7.6)
-            x = self.norm(self.proj(torch.cat([h_t, pooled], dim=-1)))
+            x = self.proj(torch.cat([h_t, pooled], dim=-1))  # không LayerNorm (doc kiến trúc: chỉ Linear 512->256)
         return x
