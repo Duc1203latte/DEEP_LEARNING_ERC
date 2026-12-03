@@ -7,7 +7,7 @@ output_dir: outputs
 
 data:
   root: data/meld_processed
-  max_frames: null          # null = keep length stored in *_audio.pt; e.g. 600 to crop further at load time
+  max_frames: 640           # p90 train = 634 frames; keeps ~90% of utterances uncropped vs the 1000-frame cap
   num_workers: 2
 
 model:
