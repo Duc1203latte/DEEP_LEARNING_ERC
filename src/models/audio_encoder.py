@@ -1,44 +1,11 @@
-"""Audio encoder (block 2) — owner: B.
-
-TODO(team): `gather_real` / `scatter_real` below are a temporary stub for the
-shared pack/scatter helper described in README section 8 ("Encoder chỉ chạy
-trên câu thật"). Replace the calls with the real `src/models/common.py`
-version once the team agrees on its API, then delete the stub.
-"""
+"""Audio encoder (block 2) — owner: B."""
 
 import torch
 import torch.nn as nn
 from torch import Tensor
 from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 
-
-def gather_real(x: Tensor, mask: Tensor):
-    """Flatten the (B, N) utterance grid and keep only rows where mask is True.
-
-    x:    (B, N, *rest)
-    mask: (B, N) bool
-    returns:
-        x_real: (M, *rest) - only the valid utterances, M <= B*N
-        idx:    (M,) long  - flat index into B*N for each row, used by scatter_real
-    """
-    B, N = mask.shape
-    x_flat = x.reshape(B * N, *x.shape[2:])
-    mask_flat = mask.reshape(B * N)
-    idx = mask_flat.nonzero(as_tuple=True)[0]
-    x_real = x_flat[idx]
-    return x_real, idx
-
-
-def scatter_real(x_real: Tensor, idx: Tensor, B: int, N: int) -> Tensor:
-    """Inverse of gather_real: place x_real back at their original (B, N) positions.
-
-    x_real: (M, *rest)
-    idx:    (M,) long, as returned by gather_real
-    returns: (B, N, *rest), filled with 0 at positions not in idx
-    """
-    out_flat = x_real.new_zeros(B * N, *x_real.shape[1:])
-    out_flat[idx] = x_real
-    return out_flat.reshape(B, N, *x_real.shape[1:])
+from src.models.common import gather_real, scatter_real
 
 
 def _conv_block(in_channels: int, out_channels: int) -> nn.Sequential:
