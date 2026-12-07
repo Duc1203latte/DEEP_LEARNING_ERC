@@ -56,7 +56,8 @@ def main():
     meta = json.loads((root / "meta.json").read_text(encoding="utf-8"))
     loaders = {
         s: DataLoader(MELDDataset(s, root, cfg["data"]["max_frames"]), batch_size=t["batch_size"],
-                      shuffle=(s == "train"), collate_fn=collate_fn, num_workers=cfg["data"]["num_workers"])
+                      shuffle=(s == "train"), collate_fn=collate_fn, num_workers=cfg["data"]["num_workers"],
+                      persistent_workers=cfg["data"]["num_workers"] > 0)   # Windows re-spawns workers every epoch otherwise
         for s in ("train", "dev", "test")
     }
 

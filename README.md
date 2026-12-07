@@ -147,7 +147,7 @@ x = audio["dia0_utt0"].float()   # (568, 80)
 | `tokenizer`, `logmel` | Mô tả cách tách từ và cách tính log-mel |
 | `splits` | Số hội thoại, số câu, số câu có âm thanh của mỗi split |
 
-**Chưa có bảng tính cách PELD.** Người D cần thêm khóa `personality` (tên nhân vật → [O, C, E, A, N]) trước khi chạy ablation dòng 9.
+**Bảng tính cách PELD chưa có trong bản trên Drive.** Trước khi chạy dòng 9, chạy `python scripts/add_personality.py --data-root <data.root>` một lần để thêm khóa `personality` (bảng Big Five O,C,E,A,N của PELD, trong `configs/personality_peld.json`) vào `meta.json`. Script tự sao lưu `meta.json` cũ vào `outputs/part_d/` và chạy lại nhiều lần không sao. Không chạy thì mọi câu có `has_personality = False`.
 
 ### 3.5. Số liệu (đã kiểm tra 25/11/2026)
 
@@ -314,8 +314,9 @@ Những điểm doc kiến trúc chưa nói rõ, nay đã chốt. Code phải th
    - F đệm lên bội số của 8. Sau CNN có F/8 khung, độ dài thật là `ceil(len/8)`. BiGRU âm thanh dùng `pack_padded_sequence`.
    - Softmax có mặt nạ: ép float, `masked_fill(-inf)`, softmax, `nan_to_num(0)`. Viết một hàm `masked_softmax` dùng chung trong `src/models/common.py`, các khối gọi lại hàm đó.
    - Câu 0 token được `collate_fn` thay bằng `[<unk>]`.
-   - Fusion concat khi thiếu âm thanh: `mean-pool(A) = 0`.
-7. **Dữ liệu.** Đường dẫn là `data.root` trong config. Mean/std (`audio_train_statistics`) và trọng số lớp (`class_weights`) đọc từ `meta.json`, không tính lại. Bảng tính cách sẽ thêm vào `meta.json` (khóa đề xuất: `personality`, map tên nhân vật → [O, C, E, A, N]).
+   - Fusion concat: `x = Linear([h_t; mean-pool(A)])` (512 → 256), **không** LayerNorm, theo doc kiến trúc (chốt 03/12/2026). Thiếu âm thanh: `mean-pool(A) = 0`.
+7. **Dữ liệu.** Đường dẫn là `data.root` trong config. Mean/std (`audio_train_statistics`) và trọng số lớp (`class_weights`) đọc từ `meta.json`, không tính lại. Bảng tính cách nằm ở khóa `personality` của `meta.json` (tên nhân vật → [O, C, E, A, N]), thêm bằng `scripts/add_personality.py`.
+   - `data.max_frames: 640` (chốt 03/12/2026): cắt âm thanh còn 6.4 s khi đọc dữ liệu. 90% câu train ngắn hơn mức này (p90 = 634 khung); batch nặng nhất (8 × 24 câu) dùng khoảng 3.3 GB GPU khi train với AMP.
 
 ---
 

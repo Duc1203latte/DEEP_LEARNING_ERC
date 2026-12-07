@@ -19,7 +19,9 @@ def _fake_audio_batch(B=2, N=3, F=16, n_mels=80, seed=0):
     utt_mask = torch.ones(B, N, dtype=torch.bool)
 
     # mỗi câu một độ dài khác nhau để test packing; length=0 -> has_audio=False
-    lengths = torch.tensor([[10, 7, 16], [5, 0, 12]])
+    # góc 2×3 cố định để các test khác kiểm tra; phần còn lại ngẫu nhiên trong 1..F nên chạy được với mọi B >= 2, N >= 3
+    lengths = torch.randint(1, F + 1, (B, N), generator=g)
+    lengths[:2, :3] = torch.tensor([[10, 7, 16], [5, 0, 12]])
     for b in range(B):
         for n in range(N):
             length = lengths[b, n].item()
@@ -27,7 +29,7 @@ def _fake_audio_batch(B=2, N=3, F=16, n_mels=80, seed=0):
             if length == 0:
                 has_audio[b, n] = False
 
-    utt_mask[1, 2] = False  # câu đệm (hội thoại 1 ngắn hơn hội thoại 0)
+    utt_mask[1, N - 1] = False  # câu đệm ở cuối (hội thoại 1 ngắn hơn hội thoại 0)
     return audio, audio_mask, has_audio, utt_mask
 
 
