@@ -80,7 +80,8 @@ def test_secnet_row1_forward_backward():
     focal_loss(out["emotion_logits"], batch["emotion"], gamma=0.0).backward()
 
 
-def test_secnet_rejects_unimplemented_flags():
+def test_secnet_rejects_no_modality():
     cfg = load_config("configs/base.yaml")
-    with pytest.raises(NotImplementedError):
+    cfg["model"]["use_text"] = cfg["model"]["use_audio"] = False
+    with pytest.raises(ValueError):
         SECNet(cfg, np.random.randn(VOCAB, EMB).astype("float32"))

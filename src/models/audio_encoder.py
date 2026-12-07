@@ -31,6 +31,8 @@ class AudioEncoder(nn.Module):
         num_pools = len(channels)
         if n_mels % (2 ** num_pools) != 0:
             raise ValueError(f"n_mels={n_mels} must be divisible by 2**{num_pools}")
+        self.downsample = 2 ** num_pools  # time (and freq) shrink factor of the CNN
+        self.out_dim = 2 * hidden
         freq_after = n_mels // (2 ** num_pools)
         self.proj = nn.Linear(channels[-1] * freq_after, 256)
         self.gru = nn.GRU(256, hidden, bidirectional=True, batch_first=True)
@@ -48,6 +50,9 @@ class AudioEncoder(nn.Module):
         """
         B, N, F, _ = audio.shape
         valid = utt_mask & has_audio  # (B, N)
+        if not valid.any():  # không câu nào có âm thanh (vd. audio_dropout): pack_padded_sequence không nhận tensor rỗng
+            Fp = F // self.downsample
+            return audio.new_zeros(B, N, Fp, self.out_dim), torch.zeros(B, N, Fp, dtype=torch.bool, device=audio.device)
 
         x_real, idx = gather_real(audio, valid)  # (M, F, n_mels)
         lengths_flat = audio_mask.sum(dim=-1).reshape(B * N)

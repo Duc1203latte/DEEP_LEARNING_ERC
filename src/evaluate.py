@@ -2,12 +2,23 @@
 
 predict:         run model on a loader -> (y_true, y_pred, shift) over real utterances only
 compute_metrics: weighted-F1 (main), macro-F1, accuracy, per-class F1, confusion matrix, shift accuracy
-Week 2: CLI `python -m src.evaluate --ckpt ... --split test [--drop_personality]`.
+
+CLI (re-evaluate a saved checkpoint, e.g. row 9c):
+  python -m src.evaluate --ckpt outputs/09_personality_big5_s42/best.pt --split test --drop_personality
+Writes <split>_results[_drop_personality].json next to the checkpoint.
 """
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
 import torch
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score
+from torch.utils.data import DataLoader
 
-from src.utils import to_device
+from src.dataset import MELDDataset, collate_fn
+from src.models.secnet import SECNet
+from src.utils import get_device, to_device
 
 EMOTIONS = ["neutral", "surprise", "fear", "sadness", "joy", "disgust", "anger"]
 
@@ -41,4 +52,36 @@ def compute_metrics(y, p, shift=None):
     }
     if shift is not None and (shift == 1).any():
         res["shift_accuracy"] = float(accuracy_score(y[shift == 1], p[shift == 1]))
+        res["n_shift_utterances"] = int((shift == 1).sum())
     return res
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ckpt", required=True)
+    ap.add_argument("--split", default="test", choices=["train", "dev", "test"])
+    ap.add_argument("--drop_personality", action="store_true", help="row 9c: has_personality = False everywhere")
+    ap.add_argument("--data_root", help="override data.root stored in the checkpoint config")
+    args = ap.parse_args()
+
+    device = get_device()
+    ckpt = torch.load(args.ckpt, map_location=device, weights_only=True)
+    cfg = ckpt["config"]
+    root = Path(args.data_root or cfg["data"]["root"])
+    model = SECNet(cfg, np.load(root / "embedding_matrix.npy")).to(device)
+    model.load_state_dict(ckpt["model"])
+
+    loader = DataLoader(MELDDataset(args.split, root, cfg["data"]["max_frames"]), batch_size=cfg["train"]["batch_size"],
+                        shuffle=False, collate_fn=collate_fn, num_workers=cfg["data"]["num_workers"])
+    res = compute_metrics(*predict(model, loader, device, drop_personality=args.drop_personality))
+    res |= {"split": args.split, "drop_personality": args.drop_personality, "epoch": ckpt["epoch"]}
+
+    name = f"{args.split}_results" + ("_drop_personality" if args.drop_personality else "") + ".json"
+    out = Path(args.ckpt).parent / name
+    out.write_text(json.dumps(res, indent=2))
+    print(f"{args.split} wF1 {res['weighted_f1']:.4f} mF1 {res['macro_f1']:.4f} "
+          f"acc {res['accuracy']:.4f} shift acc {res.get('shift_accuracy', float('nan')):.4f} -> {out}")
+
+
+if __name__ == "__main__":
+    main()

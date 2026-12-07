@@ -2,6 +2,7 @@
 
 focal_loss: emotion loss, logits (B, N, C) + target (B, N) with -100 = ignore -> scalar.
             'ce' in config = focal with gamma 0 (class-weighted CE).
+shift_loss: BCEWithLogits on shift logits (B, N) + target (B, N) with -1 = ignore -> scalar.
 compute_loss: total loss from model output + batch, driven by cfg["loss"].
 """
 import torch.nn.functional as F
@@ -19,8 +20,16 @@ def focal_loss(logits, target, alpha=None, gamma=2.0):
     return (loss * valid).sum() / valid.sum().clamp(min=1)
 
 
+def shift_loss(logits, target):
+    """Mean BCE over utterances with a known shift label (0 or 1); -1 (first turn of a speaker, padding) is ignored."""
+    valid = target >= 0
+    loss = F.binary_cross_entropy_with_logits(logits.float(), target.clamp(min=0).float(), reduction="none")
+    return (loss * valid).sum() / valid.sum().clamp(min=1)
+
+
 def compute_loss(out, batch, loss_cfg, alpha):
     gamma = loss_cfg["gamma"] if loss_cfg["type"] == "focal" else 0.0
     loss = focal_loss(out["emotion_logits"], batch["emotion"], alpha, gamma)
-    # TODO week 2: + loss_cfg["shift_weight"] * BCEWithLogits on shift >= 0
+    if out.get("shift_logits") is not None:
+        loss = loss + loss_cfg["shift_weight"] * shift_loss(out["shift_logits"], batch["shift"])
     return loss
