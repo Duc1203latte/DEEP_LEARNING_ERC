@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from src.utils import load_config  # noqa: E402
 
-ROW_9 = "09_personality_big5"
+ROW_9 = "09_personality_big5"   # also r09_personality_big5 (configs/ablation_roberta)
 
 
 def run(cmd):
@@ -65,7 +65,7 @@ def main():
                     continue
 
             # row 9c: row 9 checkpoint evaluated without personality, no retraining
-            if cfg["_name"] == ROW_9 and not (run_dir / "test_results_drop_personality.json").exists():
+            if cfg["_name"].endswith(ROW_9) and not (run_dir / "test_results_drop_personality.json").exists():
                 if run([sys.executable, "-m", "src.evaluate", "--ckpt", str(run_dir / "best.pt"),
                         "--split", "test", "--drop_personality"]):
                     failed.append(f"{run_dir.name} (9c)")

@@ -1,0 +1,10 @@
+# Ablation row 09 on the B2 model: configs/ablation/09_personality_big5.yaml with block 1 = RoBERTa vectors
+# (same text settings as secnet_roberta.yaml). Row 2 (audio only) has no text: reuse configs/ablation/02_audio_only.yaml.
+_base_: ../ablation/09_personality_big5.yaml
+data:
+  text_features: text_roberta_ft
+  text_fold_agg: mean
+model:
+  text:
+    encoder: features
+    feat_dropout: 0.5
