@@ -5,6 +5,7 @@ Output: {"emotion_logits": (B, N, num_classes), "shift_logits": (B, N) or None}
 
 Every block is switched by a flag in cfg["model"] so ablation rows need no code change:
   use_text / use_audio  block 1 / blocks 2+3 (use_text false = row 2, learned query in fusion)
+  text.encoder          glove (tokens -> BiGRU) | features (batch["text_feat"], B2: fine-tuned RoBERTa vectors)
   fusion                gated | concat (block 3)
   use_speaker           block 4, speaker embedding added to x
   use_personality       block 4b (personality_mode big5 | onehot), e_p added to x
@@ -21,7 +22,7 @@ from src.models.context import ContextTransformer
 from src.models.fusion import Fusion
 from src.models.heads import EmotionHead, ShiftHead
 from src.models.speaker import PersonalityEncoder, SpeakerEmbedding
-from src.models.text_encoder import TextEncoder
+from src.models.text_encoder import FeatureTextEncoder, TextEncoder
 
 
 class SECNet(nn.Module):
@@ -34,7 +35,14 @@ class SECNet(nn.Module):
         d = m["d_model"]
 
         if m["use_text"]:
-            self.text_encoder = TextEncoder(embedding_matrix, m["text"]["hidden"], m["text"]["emb_dropout"])
+            t = m["text"]
+            self.text_mode = t.get("encoder", "glove")          # old checkpoints have no key: GloVe
+            if self.text_mode == "glove":
+                self.text_encoder = TextEncoder(embedding_matrix, t["hidden"], t["emb_dropout"])
+            elif self.text_mode == "features":
+                self.text_encoder = FeatureTextEncoder(t["feat_dim"], d, t["feat_dropout"])
+            else:
+                raise ValueError(f"unknown model.text.encoder: {self.text_mode}")
         if m["use_audio"]:
             a = m["audio"]
             self.audio_encoder = AudioEncoder(a["n_mels"], tuple(a["channels"]), a["hidden"])
@@ -73,7 +81,10 @@ class SECNet(nn.Module):
 
         h_t = None
         if m["use_text"]:
-            h_t, _ = self.text_encoder(batch["tokens"], batch["token_mask"], utt_mask)   # (B, N, d)
+            if self.text_mode == "glove":
+                h_t, _ = self.text_encoder(batch["tokens"], batch["token_mask"], utt_mask)   # (B, N, d)
+            else:
+                h_t = self.text_encoder(batch["text_feat"], utt_mask)                       # (B, N, d)
 
         if m["use_audio"]:
             has_audio = self._drop(batch["has_audio"], m["audio_dropout"])

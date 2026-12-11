@@ -9,6 +9,8 @@ data:
   root: data/meld_processed
   max_frames: 640           # p90 train = 634 frames; keeps ~90% of utterances uncropped vs the 1000-frame cap
   num_workers: 2
+  text_features: null       # B2: name of {split}_<name>.pt in data.root (e.g. text_roberta_ft); null = GloVe tokens only
+  text_fold_agg: mean       # dev/test vectors: mean of the 5 fold models | "0".."4" = one fold model
 
 model:
   d_model: 256
@@ -30,6 +32,9 @@ model:
   personality_dropout: 0.3
 
   text:                     # block 1
+    encoder: glove          # glove (tokens -> GloVe -> BiGRU) | features (data.text_features vectors, B2)
+    feat_dim: 768           # features: vector size (roberta-base)
+    feat_dropout: 0.1       # features: dropout on the input vector
     emb_dim: 300
     hidden: 128             # per direction
     emb_dropout: 0.3
@@ -57,12 +62,15 @@ loss:
   type: focal               # focal | ce  (ce = focal with gamma 0)
   gamma: 2.0
   use_class_weights: true   # alpha from meta.json (train split)
+  class_weight_power: 0.5   # alpha_c ~ n_c^-p: 1 = meta.json weights, 0.5 = sqrt (softer), 0 = none; 0.5 chosen on dev (10/12/2026)
   shift_weight: 0.5
 
 train:
   batch_size: 8
-  max_epochs: 30
-  patience: 5               # early stopping on dev weighted-F1
+  max_epochs: 40
+  patience: 10              # early stopping on dev weighted-F1 (dev swings 5-10 points between epochs)
+  scheduler: cosine         # cosine (warmup, then cosine decay to 0 at max_epochs) | none
+  warmup_epochs: 1
   lr: 1.0e-3
   emb_lr: 1.0e-4
   weight_decay: 1.0e-4

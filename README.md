@@ -24,6 +24,7 @@ Tài liệu thiết kế (đọc trước khi sửa kiến trúc):
    - Siêu tham số chỉ chọn trên dev.
    - Không bao giờ chọn mô hình theo điểm test.
 5. Giữ nguyên chia train/dev/test của MELD. Không xóa câu thiếu âm thanh, chỉ đánh dấu `has_audio = False`.
+6. **RoBERTa fine-tune ngoài mạng (hướng B2, nhóm chốt 10/12/2026).** Được fine-tune `roberta-base` riêng bằng `scripts/finetune_roberta.py` rồi dùng nó trích một vector 768 chiều cho mỗi câu; vector này là đầu vào của khối 1 (`model.text.encoder: features`). RoBERTa **không** nằm trong SECNet, các khối 1–6 vẫn tự xây như trên. SECNet + GloVe (`base.yaml`) giữ làm mốc so sánh trong báo cáo.
 
 ---
 
@@ -201,6 +202,14 @@ Hiện repo mới có khung thư mục và `configs/`; các file code dưới đ
 configs/
   base.yaml                  # = SECNet đầy đủ (ablation dòng 8)
   ablation/*.yaml            # mỗi dòng ablation một file, chỉ ghi phần khác base
+  tuning/*.yaml              # chọn siêu tham số trên dev (vd. class_weight_power), không phải dòng ablation
+  roberta_ft.yaml            # B2 giai đoạn 1: fine-tune RoBERTa 5 fold
+  secnet_roberta.yaml        # B2 giai đoạn 3: SECNet trên vector RoBERTa
+scripts/
+  add_personality.py         #    thêm bảng PELD vào meta.json
+  run_ablation.py            #    chạy nhiều config × seed, bỏ qua run đã xong, tự chạy 9c
+  summarize.py               #    bảng trung bình ± độ lệch chuẩn -> outputs/summary.md
+  finetune_roberta.py        #    B2 giai đoạn 1+2
 data/meld_processed/         # không commit
 notebooks/prepare_data.ipynb # chuẩn bị dữ liệu (đã xong)
 src/
@@ -246,7 +255,7 @@ d = 256 cho mọi biểu diễn câu. Chi tiết và lý do thiết kế xem doc
 | 6a. Emotion head | Linear 256→256, ReLU, Dropout 0.3, Linear 256→7 | B×N×7 |
 | 6b. Shift head | MLP trên `[c_i; c_prev; |c_i − c_prev|; e_p]` (1024→256→1) | B×N |
 
-**Loss:** `L = Focal(γ=2, α=class_weights) + 0.5 · BCEWithLogits(shift)`, bỏ qua `emotion = −100` và `shift = −1`.
+**Loss:** `L = Focal(γ=2, α) + 0.5 · BCEWithLogits(shift)`, với α = `class_weights` mũ 0,5 (xem mục 7.5), bỏ qua `emotion = −100` và `shift = −1`.
 
 ---
 
@@ -254,9 +263,12 @@ d = 256 cho mọi biểu diễn câu. Chi tiết và lý do thiết kế xem doc
 
 Mặc định:
 - AdamW (weight decay 1e-4), lr 1e-3, riêng embedding 1e-4.
-- Batch 8 hội thoại, tối đa 30 epoch.
-- Early stopping sau 5 epoch không cải thiện weighted-F1 trên dev.
+- Batch 8 hội thoại, tối đa 40 epoch.
+- Lịch lr (`train.scheduler: cosine`): epoch đầu tăng tuyến tính từ 0 lên lr (warmup), sau đó giảm theo hình cosine về 0 ở epoch 40. Áp dụng cho cả hai nhóm tham số (embedding và phần còn lại), cập nhật sau mỗi batch.
+- Early stopping sau 10 epoch không cải thiện weighted-F1 trên dev.
 - Clip gradient 1.0, bật AMP.
+
+Đổi ngày 10/12/2026 (trước là 30 epoch, patience 5, lr cố định). Lý do: ở seed 42, dev wF1 dao động 5–10 điểm giữa hai epoch liền nhau, nên patience 5 cắt sớm một số dòng (6, 8, 9b dừng khi loss train vẫn giảm; dòng 2 dừng ở epoch 7 khi gần như chưa học được gì). Kết quả seed 42 cũ để ở `outputs/_week2_patience5/` (chỉ trên máy C), không gộp với kết quả mới.
 
 ```bash
 python -m src.train --config configs/base.yaml --seed 42
@@ -268,10 +280,49 @@ pytest tests/
 
 Mỗi run lưu vào `outputs/<tên file config>_s<seed>/`: config đã dùng, log, `best.pt`, kết quả dev/test dạng JSON.
 
+Chạy cả bảng ablation và tổng hợp:
+
+```bash
+python scripts/run_ablation.py --seeds 42                   # 11 dòng + 9c cho một seed
+python scripts/run_ablation.py --seeds 42 43 44 45 46 --only 08_full   # mô hình chính, 5 seed
+python scripts/run_ablation.py --seeds 43 --only 02_audio_only 08_full
+python scripts/summarize.py                                 # bảng trung bình ± độ lệch chuẩn -> outputs/summary.md
+```
+
+`run_ablation.py` bỏ qua run đã có `test_results.json`, nên chạy lại sau khi máy tắt giữa chừng là được. Run dở dang (chưa có `test_results.json`) bị xóa và chạy lại từ đầu. Nếu chia seed cho nhiều máy, mọi người dùng cùng một commit, rồi gom các thư mục `outputs/<dòng>_s<seed>/` về một chỗ trước khi chạy `summarize.py`.
+
 **Báo cáo:**
 - weighted-F1 (chỉ số chính), macro-F1, F1 từng lớp.
 - Accuracy trên các câu có `shift = 1`.
-- Kết quả cuối chạy 5 seed (42–46), ghi trung bình ± độ lệch chuẩn.
+- Chỉ **mô hình chính** (`08_full` = `base.yaml`) chạy 5 seed (42–46), ghi trung bình ± độ lệch chuẩn. Các dòng ablation chạy 1 seed (42). Chốt 10/12/2026: ablation không phải yêu cầu của giảng viên, và 5 seed cho cả 11 dòng tốn khoảng 11–12 giờ GPU.
+
+### B2: SECNet trên vector RoBERTa đã fine-tune
+
+Hai giai đoạn, chạy theo thứ tự:
+
+```bash
+python scripts/finetune_roberta.py                                   # giai đoạn 1+2: 5 fold, ~15 phút trên GPU 8 GB
+python scripts/run_ablation.py --seeds 42 43 44 45 46 --configs configs/secnet_roberta.yaml   # giai đoạn 3
+python scripts/summarize.py
+```
+
+- **Giai đoạn 1 (fine-tune, `configs/roberta_ft.yaml`):** `roberta-base` + Linear(768→7) phân loại cảm xúc từng câu (chỉ câu hiện tại, ngữ cảnh để khối 5 lo), CE có trọng số lớp p = 0,5, lr 2e-5, 4 epoch, chọn epoch theo dev wF1.
+- **Chia 5 fold (cross-fitting):** train chia 5 phần **theo hội thoại**. Mô hình fold k train trên 4 phần còn lại và trích vector cho phần k. Vì vậy vector của mỗi câu train đến từ mô hình chưa từng thấy câu đó, giống như dev và test; nếu không, vector train "quá dễ" và SECNet sẽ tin văn bản quá mức.
+- **Giai đoạn 2 (trích vector):** vector `<s>` 768 chiều. `data.root/train_text_roberta_ft.pt`: một vector ngoài fold cho mỗi câu; `{dev,test}_text_roberta_ft.pt`: 5 vector (một của mỗi fold), `data.text_fold_agg` chọn lấy trung bình (`mean`) hay một fold (`0`–`4`). Test không bao giờ được dùng để train hay chọn.
+- **Giai đoạn 3:** `configs/secnet_roberta.yaml` = `base.yaml` + khối 1 là `FeatureTextEncoder` (LayerNorm → Dropout 0,5 → Linear 768→256). Khối 2–6, loss, lịch lr giữ nguyên.
+- **`feat_dropout` = 0,5 (chốt 11/12/2026):** chọn trên dev trong {0,1; 0,3; 0,5} (thêm thử lr 3e-4), config ở `configs/tuning/roberta_fd*.yaml`. Với 0,1, SECNet học thuộc vector RoBERTa (train tăng, dev đứng yên); 0,5 tăng dev và giảm độ lệch giữa các seed. Ensemble 5 fold khi đánh giá (`--text_fold_agg ensemble`) không hơn `mean` (dev 0,607 so với 0,608), nên giữ `mean`.
+
+Kết quả 5 seed (42–46), trung bình ± độ lệch chuẩn:
+
+| Mô hình | Dev wF1 | Test wF1 | Test mF1 | Test acc |
+| --- | --- | --- | --- | --- |
+| SECNet + GloVe (`08_full`) | 0,541 ± 0,012 | 0,563 ± 0,012 | 0,373 ± 0,013 | 0,576 |
+| SECNet + RoBERTa, `feat_dropout` 0,1 (`roberta_fd01`) | 0,608 ± 0,007 | 0,626 ± 0,007 | 0,457 ± 0,014 | 0,629 |
+| **SECNet + RoBERTa, `feat_dropout` 0,5 (`secnet_roberta`)** | **0,614 ± 0,005** | **0,632 ± 0,006** | **0,468 ± 0,010** | **0,633** |
+| RoBERTa một mình (trung bình 5 fold, không ngữ cảnh) | 0,607 | 0,637 | 0,482 | – |
+
+F1 từng lớp trên test (`secnet_roberta`): neutral 0,780, surprise 0,562, fear 0,232, sadness 0,372, joy 0,602, disgust 0,253, anger 0,473. Khi văn bản đã được RoBERTa mã hóa tốt, ngữ cảnh hội thoại chỉ đóng góp ít: SECNet hơn RoBERTa một mình 0,7 điểm trên dev nhưng kém 0,5 điểm trên test. Báo cáo không nên viết là SECNet vượt RoBERTa.
+- Checkpoint RoBERTa (`outputs/roberta_ft/fold{k}.pt`, fp16, ~250 MB mỗi fold) và các file vector không commit. Demo cần chạy đúng (các) RoBERTa này cho mỗi câu trước khi đưa vào SECNet.
 
 ### Bảng ablation
 
@@ -308,6 +359,7 @@ Những điểm doc kiến trúc chưa nói rõ, nay đã chốt. Code phải th
 5. **Loss.**
    - `ce` là CE **có trọng số lớp**, cài bằng hàm focal với `γ = 0`, nên dòng 8 chỉ đo tác dụng của γ.
    - Chuẩn hóa chia cho số câu có nhãn |U|, không chia cho tổng α.
+   - **Trọng số lớp nhẹ hơn (chốt 10/12/2026):** α_c ∝ n_c^(−p) với `loss.class_weight_power: 0.5` (căn bậc hai của trọng số trong `meta.json`, chuẩn hóa tổng = 7). Tỉ lệ fear : neutral từ 17,6 : 1 còn 4,2 : 1. p chọn trên dev trong {1; 0,75; 0,5; 0,25} (seed 42, 43; config ở `configs/tuning/`): dev wF1 tăng khi p giảm, nhưng p = 0,25 làm F1 fear và sadness tụt. Mô hình chính 5 seed: dev wF1 0,518 → 0,541, test wF1 0,524 → 0,563, test mF1 0,355 → 0,373. Mọi dòng ablation kế thừa giá trị này từ `base.yaml`.
 6. **Chi tiết kỹ thuật.**
    - Bias khối 5: mỗi lớp Transformer có `b_spk` (4 head × 2) và `b_dist` (4 head × 11) **riêng**, khởi tạo 0.
    - Hệ số chia attention là √d_h = 8 (d_h = 64), cho cả fusion và Transformer.
@@ -367,7 +419,7 @@ Theo doc kiến trúc, mục 11. Dữ liệu đã xong, nên:
 
 | Người | Tuần 1 (23–29/11): cài từng khối | Tuần 2 (30/11–6/12): ghép và ablation | Tuần 3 (7–13/12): kết quả, demo, báo cáo |
 | --- | --- | --- | --- |
-| **A** (khung huấn luyện) | Khối 1 Text encoder; vòng train/eval, early stopping, tính weighted-F1 và macro-F1; chạy ablation dòng 1 | Ghép toàn mạng; khối 6a, 6b, focal loss, loss shift; chạy dòng 5, 7, 8 | Chạy mô hình đầy đủ và các dòng ablation với 5 seed; tổng hợp bảng kết quả |
+| **A** (khung huấn luyện) | Khối 1 Text encoder; vòng train/eval, early stopping, tính weighted-F1 và macro-F1; chạy ablation dòng 1 | Ghép toàn mạng; khối 6a, 6b, focal loss, loss shift; chạy dòng 5, 7, 8 | Chạy mô hình chính với 5 seed (ablation 1 seed); tổng hợp bảng kết quả |
 | **B** (âm thanh) | Khối 2 Audio encoder, khối 3 Fusion (cả bản concat); kiểm tra bộ nhớ GPU, bật AMP | Chạy dòng 2, 3, 4; chỉnh `MAX_FRAMES`, dropout âm thanh | Phân tích lỗi: ma trận nhầm lẫn, F1 từng lớp, ví dụ đoán sai; viết phần Thí nghiệm trong báo cáo |
 | **C** (ngữ cảnh) | Khối 4, 4b và khối 5 Transformer tự viết (bias người nói, bias khoảng cách, mặt nạ); test mặt nạ với batch giả | Chạy dòng 6, 9, 9b, 9c; đo độ chính xác trên các câu có chuyển cảm xúc | Vẽ trọng số attention và giá trị bias đã học; viết phần Phương pháp và Nghiên cứu liên quan |
 | **D** (dữ liệu bổ sung + demo) | Thêm bảng tính cách PELD và chỉ số `prev(i)` vào `collate_fn`; demo bước 1–4 (tách âm thanh, tách người nói, chuyển giọng nói thành chữ, ghép câu) | Demo bước 5 (tiền xử lý dùng chung code với phần dữ liệu, gọi mô hình); khung giao diện Gradio/Streamlit | Hoàn thiện giao diện, thử 3–5 video, quay video demo dự phòng; làm slide |
@@ -383,11 +435,11 @@ File phụ trách của từng người xem cây thư mục ở mục 4.
 - [ ] **Hết tuần 2:**
   - Mọi dòng ablation chạy xong ít nhất 1 seed.
   - Demo chạy trọn từ video đến kết quả (giao diện có thể còn thô).
-- [ ] **Hết tuần 3:** bảng kết quả 5 seed, báo cáo đủ các phần, demo và video dự phòng, slide.
+- [ ] **Hết tuần 3:** kết quả 5 seed của mô hình chính, báo cáo đủ các phần, demo và video dự phòng, slide.
 
 ### Phụ thuộc cần chú ý
 
 - **A cần khối của B và C:** tuần 2 của A cần khối 2–5 của B và C chạy được từ cuối tuần 1. Nếu một khối trễ, A ghép tạm bản đơn giản (concat thay fusion, bỏ khối 5) để không chặn việc chạy thí nghiệm.
 - **D cần checkpoint:** demo bước 5 của D cần một checkpoint bất kỳ từ tuần 2; dùng checkpoint tốt nhất ở tuần 3.
 - **Báo cáo viết dần từ tuần 2,** không dồn vào cuối: mỗi người viết phần mô tả khối mình đã cài.
-- **Chia GPU từ đầu tuần 3:** chạy 5 seed cho nhiều dòng ablation tốn GPU, nên chia Colab, Kaggle, máy cá nhân cho cả nhóm.
+- **GPU tuần 3:** chỉ mô hình chính chạy 5 seed (khoảng 1,5 giờ trên GPU 8 GB), nên một máy là đủ.

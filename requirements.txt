@@ -11,3 +11,4 @@ pyyaml
 matplotlib
 seaborn
 pytest
+transformers>=4.45,<5   # B2 only: scripts/finetune_roberta.py (not used inside SECNet)

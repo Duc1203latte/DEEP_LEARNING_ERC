@@ -1,0 +1,4 @@
+# Tuning (not an ablation row): main model with softer class weights, alpha_c ~ n_c^-p. Pick p on DEV only.
+_base_: ../base.yaml
+loss:
+  class_weight_power: 0.50

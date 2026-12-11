@@ -1,0 +1,11 @@
+# B2: SECNet with block 1 = fine-tuned RoBERTa utterance vectors (5-fold cross-fitted on train).
+# Run scripts/finetune_roberta.py first: it writes data.root/{split}_text_roberta_ft.pt.
+# Blocks 2-6, loss and training are the main model's (base.yaml).
+_base_: base.yaml
+data:
+  text_features: text_roberta_ft
+  text_fold_agg: mean       # dev/test: mean of the 5 fold models' vectors | "0".."4": one fold model (lighter demo)
+model:
+  text:
+    encoder: features
+    feat_dropout: 0.5       # chosen on dev over {0.1, 0.3, 0.5} (11/12/2026); 0.1 overfits the RoBERTa vectors

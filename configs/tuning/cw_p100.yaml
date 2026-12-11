@@ -1,0 +1,4 @@
+# Tuning (not an ablation row): main model with the original meta.json class weights (p = 1). Pick p on DEV only.
+_base_: ../base.yaml
+loss:
+  class_weight_power: 1.0

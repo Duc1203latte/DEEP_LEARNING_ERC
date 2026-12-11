@@ -7,6 +7,7 @@ Writes outputs/<config name>_s<seed>/: config.yaml, log.txt, best.pt, dev_result
 """
 import argparse
 import json
+import math
 import time
 from pathlib import Path
 
@@ -15,7 +16,7 @@ import torch
 import yaml
 from torch.utils.data import DataLoader
 
-from src.dataset import MELDDataset, collate_fn
+from src.dataset import collate_fn, dataset_from_config
 from src.evaluate import compute_metrics, predict
 from src.losses import compute_loss
 from src.models.secnet import SECNet
@@ -29,6 +30,34 @@ def build_optimizer(model, t):
     rest = [p for p in model.parameters() if id(p) not in emb_ids]
     groups = [g for g in ({"params": emb, "lr": t["emb_lr"]}, {"params": rest, "lr": t["lr"]}) if g["params"]]
     return torch.optim.AdamW(groups, weight_decay=t["weight_decay"])
+
+
+def class_weights(meta, loss_cfg, device):
+    """Focal/CE alpha. meta.json weights are proportional to 1/n_c (train counts) and sum to K;
+    raising them to `class_weight_power` p gives alpha_c ~ n_c^-p, renormalised to sum K.
+    p = 1: meta.json weights, 0.5: square-root (softer), 0: all ones. None when use_class_weights is false."""
+    if not loss_cfg["use_class_weights"]:
+        return None
+    a = torch.tensor(meta["class_weights"], dtype=torch.float32) ** loss_cfg["class_weight_power"]
+    return (a * len(a) / a.sum()).to(device)
+
+
+def build_scheduler(opt, t, steps_per_epoch):
+    """Per-step lr factor for every group: linear warmup over `warmup_epochs`, then cosine decay to 0 at
+    `max_epochs`. Early stopping may end the run before lr reaches 0. scheduler: none keeps lr constant."""
+    if t["scheduler"] == "none":
+        return None
+    if t["scheduler"] != "cosine":
+        raise ValueError(f"unknown train.scheduler: {t['scheduler']}")
+    warm = max(1, round(t["warmup_epochs"] * steps_per_epoch))
+    total = max(warm + 1, t["max_epochs"] * steps_per_epoch)
+
+    def factor(step):
+        if step < warm:
+            return (step + 1) / warm
+        return 0.5 * (1.0 + math.cos(math.pi * min(step - warm, total - warm) / (total - warm)))
+
+    return torch.optim.lr_scheduler.LambdaLR(opt, factor)
 
 
 def main():
@@ -55,15 +84,17 @@ def main():
     root = Path(cfg["data"]["root"])
     meta = json.loads((root / "meta.json").read_text(encoding="utf-8"))
     loaders = {
-        s: DataLoader(MELDDataset(s, root, cfg["data"]["max_frames"]), batch_size=t["batch_size"],
+        s: DataLoader(dataset_from_config(s, cfg), batch_size=t["batch_size"],
                       shuffle=(s == "train"), collate_fn=collate_fn, num_workers=cfg["data"]["num_workers"],
                       persistent_workers=cfg["data"]["num_workers"] > 0)   # Windows re-spawns workers every epoch otherwise
         for s in ("train", "dev", "test")
     }
 
     model = SECNet(cfg, np.load(root / "embedding_matrix.npy")).to(device)
-    alpha = torch.tensor(meta["class_weights"], device=device) if cfg["loss"]["use_class_weights"] else None
+    alpha = class_weights(meta, cfg["loss"], device)
     opt = build_optimizer(model, t)
+    steps_per_epoch = min(len(loaders["train"]), args.max_batches or len(loaders["train"]))
+    sched = build_scheduler(opt, t, steps_per_epoch)
     use_amp = t["amp"] and device.type == "cuda"
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
     print(f"run {run_dir} | device {device} | amp {use_amp}")
@@ -87,11 +118,13 @@ def main():
                 torch.nn.utils.clip_grad_norm_(model.parameters(), t["grad_clip"])
                 scaler.step(opt)
                 scaler.update()
+                if sched is not None:
+                    sched.step()
                 total += loss.item()
                 steps += 1
 
             dev = compute_metrics(*predict(model, loaders["dev"], device, args.max_batches))
-            msg = (f"epoch {epoch:2d} | train loss {total / max(steps, 1):.4f} | "
+            msg = (f"epoch {epoch:2d} | lr {opt.param_groups[-1]['lr']:.2e} | train loss {total / max(steps, 1):.4f} | "
                    f"dev wF1 {dev['weighted_f1']:.4f} mF1 {dev['macro_f1']:.4f} | {time.time() - start:.0f}s")
 
             if dev["weighted_f1"] > best:            # model selection on DEV only

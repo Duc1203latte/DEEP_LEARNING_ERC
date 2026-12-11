@@ -1,8 +1,13 @@
 """Block 1: Text encoder — owner: A.
 
-Input:  tokens (B, N, T) long, token_mask (B, N, T) bool, utt_mask (B, N) bool
-Output: h_t (B, N, 2*hidden) = (B, N, 256), zeros at padded utterances
-        alpha (B, N, T) word attention weights (for visualisation)
+TextEncoder (model.text.encoder: glove)
+  Input:  tokens (B, N, T) long, token_mask (B, N, T) bool, utt_mask (B, N) bool
+  Output: h_t (B, N, 2*hidden) = (B, N, 256), zeros at padded utterances
+          alpha (B, N, T) word attention weights (for visualisation)
+
+FeatureTextEncoder (model.text.encoder: features, B2)
+  Input:  text_feat (B, N, D) float, precomputed utterance vectors (fine-tuned RoBERTa <s>, D = 768), utt_mask (B, N)
+  Output: h_t (B, N, d_model), zeros at padded utterances
 """
 import torch
 from torch import nn
@@ -38,3 +43,16 @@ class TextEncoder(nn.Module):
         h = torch.bmm(alpha.unsqueeze(1).to(w.dtype), w).squeeze(1)         # (M, 256)
 
         return scatter_real(h, idx, B, N), scatter_real(alpha, idx, B, N)
+
+class FeatureTextEncoder(nn.Module):
+    """LayerNorm(D) -> Dropout -> Linear(D, d_model). The RoBERTa that made the vectors is not part of this network."""
+
+    def __init__(self, in_dim: int = 768, d_model: int = 256, dropout: float = 0.1):
+        super().__init__()
+        self.norm = nn.LayerNorm(in_dim)
+        self.dropout = nn.Dropout(dropout)
+        self.proj = nn.Linear(in_dim, d_model)
+
+    def forward(self, text_feat, utt_mask):
+        h = self.proj(self.dropout(self.norm(text_feat)))
+        return h * utt_mask.unsqueeze(-1).to(h.dtype)

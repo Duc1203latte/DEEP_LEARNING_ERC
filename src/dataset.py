@@ -1,4 +1,5 @@
-"""MELD dialogue -> tensor dict: tokens (B,N,T), audio (B,N,F,80), F multiple of 8."""
+"""MELD dialogue -> tensor dict: tokens (B,N,T), audio (B,N,F,80), F multiple of 8,
+and optionally text_feat (B,N,D): precomputed utterance vectors (B2: fine-tuned RoBERTa, 5-fold cross-fitted)."""
 
 import json
 import pickle
@@ -8,10 +9,23 @@ import torch
 from torch.utils.data import Dataset
 
 
-class MELDDataset(Dataset):
-    """Read trusted locally prepared PKL/PT files; preserve original utterance labels."""
+def reduce_text_feature(v: torch.Tensor, fold_agg: str) -> torch.Tensor:
+    """(D,) out-of-fold train vector is kept; (folds, D) dev/test vectors are averaged ("mean"), one fold model is
+    taken ("0".."4"), or all are kept ("ensemble": evaluate.predict runs the model once per fold vector and averages
+    the probabilities)."""
+    if v.ndim == 1 or fold_agg == "ensemble":
+        return v
+    return v.float().mean(0).to(v.dtype) if fold_agg == "mean" else v[int(fold_agg)]
 
-    def __init__(self, split: str = "train", root: str | Path = "data/meld_processed", max_frames: int | None = None):
+
+class MELDDataset(Dataset):
+    """Read trusted locally prepared PKL/PT files; preserve original utterance labels.
+
+    text_features: name of {split}_<name>.pt in root (key "dia{X}_utt{Y}" -> vector), or None for GloVe tokens only.
+    """
+
+    def __init__(self, split: str = "train", root: str | Path = "data/meld_processed", max_frames: int | None = None,
+                 text_features: str | None = None, text_fold_agg: str = "mean"):
         if split not in {"train", "dev", "test"}:
             raise ValueError("split must be train/dev/test")
         if max_frames is not None and (isinstance(max_frames, bool) or not isinstance(max_frames, int) or max_frames <= 0):
@@ -30,6 +44,12 @@ class MELDDataset(Dataset):
             if gid is not None and 0 <= gid < 6:
                 self.personality[gid] = values.tolist()
         self._audio = None
+        self.text_feat, self.text_index = None, None
+        if text_features:
+            feats = torch.load(self.root / f"{split}_{text_features}.pt", map_location="cpu", weights_only=True)
+            keys = list(feats)
+            self.text_index = {k: i for i, k in enumerate(keys)}      # one stacked tensor pickles fast to workers
+            self.text_feat = torch.stack([reduce_text_feature(feats[k], text_fold_agg) for k in keys])
 
     def __len__(self):
         return len(self.dialogues)
@@ -46,7 +66,15 @@ class MELDDataset(Dataset):
         item["audio"] = [self._audio[f"dia{item['dialogue_id']}_utt{u}"][:self.max_frames] for u in item["utt_ids"]]
         item["personality"] = [self.personality.get(g, [0.0] * 5) for g in item["speaker_global"]]
         item["has_personality"] = [g in self.personality for g in item["speaker_global"]]
+        if self.text_feat is not None:
+            item["text_feat"] = [self.text_feat[self.text_index[f"dia{item['dialogue_id']}_utt{u}"]] for u in item["utt_ids"]]
         return item
+
+
+def dataset_from_config(split: str, cfg: dict, root: str | Path | None = None) -> MELDDataset:
+    """MELDDataset with the data options of a run config (old configs without text_features still work)."""
+    d = cfg["data"]
+    return MELDDataset(split, root or d["root"], d["max_frames"], d.get("text_features"), d.get("text_fold_agg", "mean"))
 
 
 def collate_fn(items: list[dict], max_speakers: int = 10, frame_multiple: int = 8) -> dict[str, torch.Tensor]:
@@ -89,6 +117,13 @@ def collate_fn(items: list[dict], max_speakers: int = 10, frame_multiple: int = 
         "sentiment": torch.full((b, n), -100, dtype=torch.long),
         "shift": torch.full((b, n), -1, dtype=torch.long),
     }
+    if "text_feat" in items[0]:
+        shape = tuple(torch.as_tensor(items[0]["text_feat"][0]).shape)     # (D,) or (folds, D) for "ensemble"
+        out["text_feat"] = torch.zeros(b, n, *shape, dtype=torch.float32)
+        for i, d in enumerate(items):
+            if len(d["text_feat"]) != lengths[i]:
+                raise ValueError("Unaligned text_feat")
+            out["text_feat"][i, :lengths[i]] = torch.stack([torch.as_tensor(v) for v in d["text_feat"]]).float()
     for i, d in enumerate(items):
         size = lengths[i]
         out["utt_mask"][i, :size] = True

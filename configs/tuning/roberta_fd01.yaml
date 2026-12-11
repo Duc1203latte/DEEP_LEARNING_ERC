@@ -1,0 +1,5 @@
+# Tuning (dev only): SECNet + RoBERTa vectors with the old feat_dropout 0.1 (kept for the comparison table).
+_base_: ../secnet_roberta.yaml
+model:
+  text:
+    feat_dropout: 0.1

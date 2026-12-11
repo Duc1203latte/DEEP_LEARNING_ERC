@@ -1,0 +1,33 @@
+# B2 stage 1: fine-tune roberta-base as an utterance-level emotion classifier, 5-fold cross-fitted on train.
+# Used by scripts/finetune_roberta.py only (not by src.train). Write floats as 1.0e-3, not 1e-3.
+#
+# Folds split train by DIALOGUE. Fold model k trains on the other 4 folds, picks its best epoch on dev,
+# then writes vectors for its held-out fold (train vectors are therefore out-of-fold) and for all of dev/test.
+
+seed: 42
+
+data:
+  root: data/meld_processed
+  text_column: text_clean    # column of {split}_utterances.csv
+
+model:
+  name: roberta-base         # Hugging Face id; downloaded once into the HF cache
+  max_length: 96             # BPE tokens per utterance (MELD utterances are short)
+  dropout: 0.1               # before the classification head
+
+train:
+  folds: 5
+  batch_size: 32             # utterances
+  max_epochs: 4              # best epoch chosen on dev weighted-F1
+  lr: 2.0e-5
+  weight_decay: 0.01
+  warmup_ratio: 0.1          # linear warmup, then linear decay to 0
+  grad_clip: 1.0
+  amp: true
+
+loss:                        # same class weighting as the main model (base.yaml)
+  use_class_weights: true
+  class_weight_power: 0.5
+
+output_dir: outputs/roberta_ft   # fold checkpoints (fp16, ~250 MB each), per-fold vectors, log, summary
+features_name: text_roberta_ft   # writes <data.root>/{split}_text_roberta_ft.pt

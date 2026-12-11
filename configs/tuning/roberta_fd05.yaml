@@ -1,0 +1,5 @@
+# Tuning (dev only): SECNet + RoBERTa vectors, overfitting check.
+_base_: ../secnet_roberta.yaml
+model:
+  text:
+    feat_dropout: 0.5
