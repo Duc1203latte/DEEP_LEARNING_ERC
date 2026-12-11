@@ -249,9 +249,12 @@ outputs/                     # checkpoint, log, kết quả (không commit check
 
 d = 256 cho mọi biểu diễn câu. Chi tiết và lý do thiết kế xem doc kiến trúc.
 
+**Mô hình chính hiện nay là `configs/secnet_roberta.yaml` (hướng B2, chốt 10–11/12/2026).** Nó chỉ khác `base.yaml` ở khối 1: thay GloVe + BiGRU bằng vector của RoBERTa đã fine-tune riêng (RoBERTa nằm **ngoài** SECNet, xem mục 6 "B2"). Khối 2–6, loss và cách train giống hệt. Bản GloVe (`base.yaml` = dòng 8) giữ làm mốc so sánh.
+
 | Khối | Cấu tạo | Đầu ra |
 | --- | --- | --- |
-| 1. Text encoder | Embedding 300 (GloVe, lr 1e-4) → Dropout 0.3 → BiGRU 128×2 (packed) → additive attention pooling | `h_t` B×N×256 |
+| 1. Text encoder (mô hình chính, `encoder: features`) | vector RoBERTa 768 chiều của câu (trung bình 5 fold) → LayerNorm → Dropout 0,5 → Linear 768→256 (`FeatureTextEncoder`) | `h_t` B×N×256 |
+| 1. Text encoder (bản GloVe, `encoder: glove`) | Embedding 300 (GloVe, lr 1e-4) → Dropout 0.3 → BiGRU 128×2 (packed) → additive attention pooling | `h_t` B×N×256 |
 | 2. Audio encoder | 3 × [Conv2d 3×3 pad 1, BN, ReLU, MaxPool 2×2], kênh 1→32→64→64 → reshape 640 → Linear 640→256 → BiGRU 128×2 | `A` F/8 × 256 mỗi câu |
 | 3. Fusion | `h_t` làm query, attention 4 head lên `A` → `a`; `g = σ(W[h_t; a])`; `x = LayerNorm(h_t + g ⊙ a)`; thiếu âm thanh: `g = 0` | `x` B×N×256 |
 | 4. Speaker | `x += Embedding(10, 256)[speaker_local]` | |
@@ -261,6 +264,18 @@ d = 256 cho mọi biểu diễn câu. Chi tiết và lý do thiết kế xem doc
 | 6b. Shift head | MLP trên `[c_i; c_prev; |c_i − c_prev|; e_p]` (1024→256→1) | B×N |
 
 **Loss:** `L = Focal(γ=2, α) + 0.5 · BCEWithLogits(shift)`, với α = `class_weights` mũ 0,5 (xem mục 7.5), bỏ qua `emotion = −100` và `shift = −1`.
+
+**Những gì đã đổi so với doc kiến trúc ban đầu** (khi viết báo cáo, mô tả theo bản này):
+
+| Phần | Doc ban đầu | Hiện tại | Ngày, lý do |
+| --- | --- | --- | --- |
+| Khối 1 | GloVe + BiGRU + attention pooling | Vector RoBERTa fine-tune ngoài mạng → `FeatureTextEncoder` (LayerNorm → Dropout 0,5 → Linear 768→256) | 10/12 (B2): test wF1 0,563 → 0,632. Dropout 0,5 chọn trên dev ngày 11/12 (0,1 thì học thuộc vector) |
+| Trọng số lớp α | `class_weights` của `meta.json` | `class_weights` mũ 0,5 (`loss.class_weight_power`), chuẩn hóa tổng 7 | 10/12: fear : neutral từ 17,6 : 1 còn 4,2 : 1; dev và test đều tăng |
+| Cách train | 30 epoch, patience 5, lr cố định | 40 epoch, patience 10, warmup 1 epoch + cosine về 0 | 10/12: dev dao động mạnh, patience 5 dừng quá sớm |
+| Âm thanh | `MAX_FRAMES` 1000 | cắt còn 640 khung (6,4 s) khi đọc | 03/12: p90 train 634 khung, đỡ tốn bộ nhớ GPU |
+| Fusion concat | có LayerNorm | `Linear([h_t; mean-pool(A)])`, không LayerNorm | 03/12: theo đúng doc |
+| Bias khối 5 | không nói rõ | mỗi lớp Transformer có `b_spk`, `b_dist` riêng (104 tham số) | 29/11 |
+| Hệ số chia attention | √d | √d_h = 8 (d_h = 64) | sửa công thức khi viết báo cáo |
 
 ---
 
@@ -289,7 +304,8 @@ Chạy cả bảng ablation và tổng hợp:
 
 ```bash
 python scripts/run_ablation.py --seeds 42                   # 11 dòng + 9c cho một seed
-python scripts/run_ablation.py --seeds 42 43 44 45 46 --only 08_full   # mô hình chính, 5 seed
+python scripts/run_ablation.py --seeds 42 43 44 45 46 --configs configs/secnet_roberta.yaml   # mô hình chính, 5 seed
+python scripts/run_ablation.py --seeds 42 43 44 45 46 --only 08_full   # mốc GloVe, 5 seed
 python scripts/run_ablation.py --seeds 43 --only 02_audio_only 08_full
 python scripts/summarize.py                                 # bảng trung bình ± độ lệch chuẩn -> outputs/summary.md
 ```
@@ -299,7 +315,7 @@ python scripts/summarize.py                                 # bảng trung bình
 **Báo cáo:**
 - weighted-F1 (chỉ số chính), macro-F1, F1 từng lớp.
 - Accuracy trên các câu có `shift = 1`.
-- Chỉ **mô hình chính** (`08_full` = `base.yaml`) chạy 5 seed (42–46), ghi trung bình ± độ lệch chuẩn. Các dòng ablation chạy 1 seed (42). Chốt 10/12/2026: ablation không phải yêu cầu của giảng viên, và 5 seed cho cả 11 dòng tốn khoảng 11–12 giờ GPU.
+- Chỉ **mô hình chính** (`secnet_roberta`) và mốc GloVe (`08_full` = `base.yaml`) chạy 5 seed (42–46), ghi trung bình ± độ lệch chuẩn. Các dòng ablation chạy 1 seed (42). Chốt 10/12/2026: ablation không phải yêu cầu của giảng viên, và 5 seed cho cả 11 dòng tốn khoảng 11–12 giờ GPU.
 
 ### B2: SECNet trên vector RoBERTa đã fine-tune
 
@@ -356,6 +372,29 @@ Bộ GloVe (`configs/ablation/`) giữ nguyên để chạy khi cần. Kết qu�
 | 9b | `09b_personality_onehot` | như 8 | | | | | | | focal | onehot |
 | 9c | không có file: chạy `evaluate.py --drop_personality` trên checkpoint dòng 9 | | | | | | | | | |
 
+**Kết quả ablation trên bản RoBERTa (seed 42, 11/12/2026),** đầy đủ ở `outputs/summary_ablation_roberta_s42.md` (máy C):
+
+| # | Dev wF1 | Test wF1 | Test mF1 | Test F1 fear |
+| --- | --- | --- | --- | --- |
+| 1 `r01_text_only` | 0,614 | 0,636 | 0,457 | 0,186 |
+| 2 `02_audio_only` | 0,380 | 0,394 | 0,199 | 0,000 |
+| 3 `r03_concat_fusion` | 0,628 | 0,639 | 0,473 | |
+| 4 `r04_gated_fusion` | 0,623 | 0,636 | 0,470 | |
+| 5 `r05_context` | 0,613 | 0,633 | 0,468 | |
+| 6 `r06_context_bias` | 0,616 | 0,629 | 0,433 | |
+| 7 `r07_shift_head` | 0,621 | 0,642 | 0,475 | 0,257 |
+| 8 `r08_full` | 0,613 | 0,628 | 0,464 | 0,212 |
+| 8b `r08b_ce_unweighted` | 0,605 | 0,637 | 0,447 | 0,104 |
+| 9 `r09_personality_big5` | 0,615 | 0,641 | 0,489 | |
+| 9c (bỏ tính cách lúc đánh giá) | – | 0,638 | 0,484 | |
+| 9b `r09b_personality_onehot` | 0,607 | 0,628 | 0,458 | |
+
+Nhận xét:
+- Văn bản quyết định gần hết: chỉ âm thanh đạt 0,39, còn chỉ văn bản đã đạt 0,636.
+- Trọng số lớp giúp lớp hiếm: F1 fear 0,257 khi có trọng số (dòng 7), 0,104 khi không (8b).
+- Thêm âm thanh, ngữ cảnh, bias, shift head, focal hay tính cách đều chỉ đổi 1–2 điểm, nằm trong mức dao động giữa các seed (độ lệch chuẩn khoảng 0,5–1 điểm). Một seed không đủ để kết luận khối nào giúp.
+- 9c gần bằng 9: mô hình hầu như không dùng thông tin tính cách.
+
 ---
 
 ## 7. Quyết định đã chốt (25/11/2026)
@@ -408,7 +447,18 @@ python -m demo.app                                   # giao diện: http://127.0
 python -m demo.pipeline video.mp4 --num_speakers 2   # dòng lệnh, ghi emotion_result.json + emotions.csv
 ```
 
-Cần có trên máy: `data.root` (chỉ `meta.json`, `vocab.json`; bản GloVe cần thêm `embedding_matrix.npy`), checkpoint SECNet, và với mô hình chính thì thêm 5 checkpoint RoBERTa `outputs/roberta_ft/fold{k}.pt` (không có trong git, lấy qua Drive hoặc chạy lại `scripts/finetune_roberta.py`). Cấu hình ở `configs/demo.yaml` (kế thừa `configs/week1.yaml` của Tuấn).
+**Chạy demo sau khi pull.** Git không chứa mô hình và video. Lấy các file sau qua Drive và đặt đúng đường dẫn:
+
+| File | Đường dẫn | Dung lượng |
+| --- | --- | --- |
+| Checkpoint SECNet (mô hình chính) | `outputs/secnet_roberta_s44/best.pt` | 11 MB |
+| 5 checkpoint RoBERTa đã fine-tune | `outputs/roberta_ft/fold{0..4}.pt` (không cần `fold*_features.pt`) | khoảng 1,2 GB |
+| Video mẫu (không bắt buộc, hiện ở mục Examples) | `outputs/demo_examples/examples/*.mp4` | 36 MB |
+| Dữ liệu (chỉ cần `meta.json`, `vocab.json`) | `data/meld_processed/`, hoặc đặt `emotion.data_root` trong `configs/demo.yaml` | |
+
+Thay cho các checkpoint RoBERTa, có thể chạy lại `scripts/finetune_roberta.py` (cần GPU). Hai mô hình ONNX tải bằng `scripts/download_demo_models.py`. Lần đầu chạy, faster-whisper `base.en` và tokenizer `roberta-base` tự tải từ Hugging Face. Nếu `pip install gradio` lên bản 6.x, `transformers` sẽ hỏng; `requirements-demo.txt` đã ghim gradio 5.
+
+Cấu hình ở `configs/demo.yaml` (kế thừa `configs/week1.yaml` của Tuấn).
 
 `demo/preprocess_video.py` (Tuấn, bước 1–4):
 1. ffmpeg tách âm thanh (wav 16 kHz mono, `imageio-ffmpeg`, không cần cài ffmpeg vào PATH).
