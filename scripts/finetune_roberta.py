@@ -26,30 +26,14 @@ import pandas as pd
 import torch
 import torch.nn.functional as F
 from sklearn.metrics import f1_score
-from torch import nn
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from src.roberta_features import UttClassifier, encode  # noqa: E402
 from src.train import class_weights  # noqa: E402
 from src.utils import get_device, load_config, set_seed  # noqa: E402
 
-from transformers import AutoModel, AutoTokenizer  # noqa: E402
-
-
-class UttClassifier(nn.Module):
-    """roberta-base -> <s> vector (768) -> dropout -> Linear(768, 7)."""
-
-    def __init__(self, name, num_classes, dropout):
-        super().__init__()
-        self.encoder = AutoModel.from_pretrained(name, add_pooling_layer=False)
-        self.dropout = nn.Dropout(dropout)
-        self.head = nn.Linear(self.encoder.config.hidden_size, num_classes)
-
-    def features(self, enc):
-        return self.encoder(**enc).last_hidden_state[:, 0]          # (B, 768) <s> token
-
-    def forward(self, enc):
-        return self.head(self.dropout(self.features(enc)))
+from transformers import AutoTokenizer  # noqa: E402
 
 
 def load_split(cfg, split):
@@ -72,11 +56,6 @@ def batches(idx, bs, shuffle, rng=None):
         idx = idx[rng.permutation(len(idx))]
     for i in range(0, len(idx), bs):
         yield idx[i:i + bs]
-
-
-def encode(tok, texts, max_length, device):
-    enc = tok(texts, padding=True, truncation=True, max_length=max_length, return_tensors="pt")
-    return {k: v.to(device) for k, v in enc.items()}
 
 
 @torch.no_grad()

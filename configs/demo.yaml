@@ -1,0 +1,22 @@
+# Demo: video -> utterances (steps 1-4, configs/week1.yaml, Tuan) -> SECNet emotions (step 5).
+# Used by demo/pipeline.py and demo/app.py. Paths are relative to the repo root.
+_base_: week1.yaml
+
+output_dir: outputs/demo           # one run_<id>/ folder per video: audio.wav, result.json, emotions.csv
+max_video_seconds: 600
+
+emotion:
+  # Main model (B2): SECNet + fine-tuned RoBERTa vectors. Seed 44 has the best dev weighted-F1 of the 5 seeds
+  # (0.621; chosen on dev, never on test). For the GloVe model use outputs/08_full_s42/best.pt (no RoBERTa needed).
+  checkpoint: outputs/secnet_roberta_s44/best.pt
+  data_root: null                  # null = data.root saved in the checkpoint config (needs meta.json, vocab.json)
+  roberta_dir: outputs/roberta_ft  # fold{k}.pt from scripts/finetune_roberta.py (not in git; on the team Drive)
+  roberta_name: roberta-base       # tokenizer/config, from the Hugging Face cache
+  roberta_max_length: 96           # same as configs/roberta_ft.yaml
+  roberta_folds: null              # null = average all fold models, as in evaluation | e.g. [0]: 5x less work, slightly different
+  device: auto                     # auto | cuda | cpu
+  window: 24                       # longest training dialogue has 24 utterances; longer videos use a sliding window
+  stride: 12                       # each window predicts `stride` new utterances and sees window - stride earlier ones
+  min_audio_seconds: 0.05          # shorter segments are treated as has_audio = False
+
+examples_dir: outputs/demo_examples/examples   # sample videos shown in the app (Tuan's MELD dev waveforms)

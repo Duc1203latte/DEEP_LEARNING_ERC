@@ -1,3 +1,7 @@
-gradio            # or streamlit
-faster-whisper    # or whisperx
-pyannote.audio    # needs a Hugging Face token, see pyannote README
+# Demo only (demo/pipeline.py, demo/app.py). Install after requirements.txt and torch.
+#   pip install -r requirements-demo.txt
+#   python scripts/download_demo_models.py      # 2 ONNX models for speaker diarization (sherpa-onnx)
+-r requirements-week1-demo.txt                  # steps 1-4 (Tuan): faster-whisper, sherpa-onnx, imageio-ffmpeg, ...
+gradio>=5,<6                                    # gradio 6 needs huggingface-hub>=1, which breaks transformers<5
+plotly>=5                                       # interactive charts in the app
+huggingface-hub>=0.34,<1                        # keep transformers (RoBERTa featurizer) working

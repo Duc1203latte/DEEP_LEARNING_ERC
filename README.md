@@ -210,6 +210,8 @@ scripts/
   run_ablation.py            #    chạy nhiều config × seed, bỏ qua run đã xong, tự chạy 9c
   summarize.py               #    bảng trung bình ± độ lệch chuẩn -> outputs/summary.md
   finetune_roberta.py        #    B2 giai đoạn 1+2
+  download_demo_models.py    # D  tải 2 mô hình ONNX tách người nói cho demo
+  verify_week1_demo.py       # D  chạy thử bước 1–4 trên video
 data/meld_processed/         # không commit
 notebooks/prepare_data.ipynb # chuẩn bị dữ liệu (đã xong)
 src/
@@ -229,12 +231,15 @@ src/
   train.py                   # A  vòng train/eval, early stopping, AMP
   evaluate.py                # A  metric, confusion matrix, --drop_personality
   utils.py                   #    seed, load config (đọc khóa `_base_`), logging
+  roberta_features.py        #    B2: UttClassifier + RobertaFeaturizer (dùng chung cho finetune và demo)
 tests/
   conftest.py                #    batch giả dùng chung
   test_shapes.py             # mỗi người thêm/sửa test cho khối của mình
 demo/
-  pipeline.py                # D  video → câu → SECNet → kết quả
-  app.py                     # D  giao diện Gradio
+  preprocess_video.py        # D  bước 1–4: video → wav → tách người nói → chữ → câu
+  pipeline.py                #    bước 5: câu → SECNet → cảm xúc (CLI)
+  app.py                     #    giao diện Gradio
+configs/demo.yaml            #    cấu hình demo (kế thừa configs/week1.yaml)
 outputs/                     # checkpoint, log, kết quả (không commit checkpoint)
 ```
 
@@ -328,6 +333,14 @@ F1 từng lớp trên test (`secnet_roberta`): neutral 0,780, surprise 0,562, fe
 
 Mỗi file ablation khai báo `_base_: ../base.yaml` và chỉ ghi phần khác.
 
+**Ablation chạy trên bản RoBERTa (chốt 11/12/2026),** vì mô hình chính là `secnet_roberta`. `configs/ablation_roberta/r*.yaml` kế thừa đúng file GloVe tương ứng (`_base_: ../ablation/<dòng>.yaml`) và chỉ đổi khối 1 sang vector RoBERTa (`feat_dropout` 0,5). `r08_full` trùng `secnet_roberta.yaml`. Dòng 2 không có văn bản nên dùng chung `02_audio_only.yaml`. Lệnh:
+
+```bash
+python scripts/run_ablation.py --seeds 42 --configs configs/ablation/02_audio_only.yaml configs/ablation_roberta/*.yaml
+```
+
+Bộ GloVe (`configs/ablation/`) giữ nguyên để chạy khi cần. Kết quả GloVe cũ ở `outputs/_week2_patience5/` theo cách train trước 10/12, không so trực tiếp được.
+
 | # | File | text | audio | fusion | speaker | context | bias | shift | loss | personality |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | `01_text_only` | ✓ | ✗ | – | ✗ | ✗ | ✗ | ✗ | ce | ✗ |
@@ -386,25 +399,29 @@ Những điểm doc kiến trúc chưa nói rõ, nay đã chốt. Code phải th
 
 ## 9. Demo
 
-`demo/pipeline.py`:
-1. ffmpeg tách âm thanh (wav 16 kHz mono).
-2. Tách người nói và chuyển giọng nói thành chữ.
-3. Ghép câu: gộp đoạn ngắn cùng người, cắt đoạn dài hơn ~10 s, bỏ đoạn không có chữ.
-4. Tiền xử lý **giống hệt lúc train**: `src/preprocess.py`, `vocab.json`, mean/std trong `meta.json`, `speaker_local` theo thứ tự xuất hiện, `has_personality = False`.
-5. Chạy SECNet, ra cảm xúc, xác suất và cờ chuyển cảm xúc cho từng câu.
-
-`demo/app.py` hiển thị:
-- Bảng lời thoại tô màu theo cảm xúc.
-- Biểu đồ cảm xúc từng người theo thời gian.
-- Tỉ lệ cảm xúc từng người.
-- Đổi được tên người nói.
-- Bấm vào câu để phát lại đoạn video tương ứng.
-
-Hội thoại dài (40–80 câu): nếu kết quả kém, chạy cửa sổ trượt 20–30 câu.
+Đã chạy được trọn từ video đến kết quả (11/12/2026). Ghi chú chi tiết: `docs/DEMO_NOTES.md`.
 
 ```bash
-python -m demo.app
+pip install -r requirements-demo.txt
+python scripts/download_demo_models.py              # 2 mô hình ONNX tách người nói, một lần
+python -m demo.app                                   # giao diện: http://127.0.0.1:7860
+python -m demo.pipeline video.mp4 --num_speakers 2   # dòng lệnh, ghi emotion_result.json + emotions.csv
 ```
+
+Cần có trên máy: `data.root` (chỉ `meta.json`, `vocab.json`; bản GloVe cần thêm `embedding_matrix.npy`), checkpoint SECNet, và với mô hình chính thì thêm 5 checkpoint RoBERTa `outputs/roberta_ft/fold{k}.pt` (không có trong git, lấy qua Drive hoặc chạy lại `scripts/finetune_roberta.py`). Cấu hình ở `configs/demo.yaml` (kế thừa `configs/week1.yaml` của Tuấn).
+
+`demo/preprocess_video.py` (Tuấn, bước 1–4):
+1. ffmpeg tách âm thanh (wav 16 kHz mono, `imageio-ffmpeg`, không cần cài ffmpeg vào PATH).
+2. Tách người nói: sherpa-onnx (pyannote segmentation 3.0 + WeSpeaker ResNet34, ONNX), không cần token Hugging Face. Có thể đặt số người nói.
+3. Chuyển giọng nói thành chữ: faster-whisper `base.en` trên CPU, có mốc thời gian từng từ; mỗi từ gán cho người nói trùng thời gian nhiều nhất.
+4. Ghép câu: ngắt khi đổi người nói, gặp dấu câu, nghỉ > 0,7 s hoặc dài quá 10 s; gộp câu ngắn liền nhau cùng người.
+
+`demo/pipeline.py` (bước 5):
+- Tiền xử lý **giống hệt lúc train** bằng `src/preprocess.py` (chép từ code chuẩn bị dữ liệu; test xác nhận khớp 100% `text_clean` và `token_ids` của cả 3 tập): chữ → `clean_text` → token id (`vocab.json`) và vector RoBERTa (`src/roberta_features.py`, trung bình 5 fold như lúc đánh giá); âm thanh của đúng đoạn câu → log-mel → mean/std của train trong `meta.json` → tối đa 640 khung; `speaker_local` theo thứ tự xuất hiện; `has_personality = False`.
+- Checkpoint mặc định `outputs/secnet_roberta_s44/best.pt` (dev wF1 cao nhất trong 5 seed, chọn theo dev).
+- Hội thoại dài hơn 24 câu (dài nhất lúc train): cửa sổ trượt 24 câu, bước 12. Mỗi câu được dự đoán một lần và thấy 12–23 câu trước nó.
+
+`demo/app.py` (Gradio): bảng lời thoại tô màu theo cảm xúc (bấm một dòng để phát lại đoạn video đó), biểu đồ cảm xúc theo thời gian của từng người, tỉ lệ cảm xúc từng người, đổi tên người nói, tải `emotion_result.json` / `emotions.csv`.
 
 ---
 
