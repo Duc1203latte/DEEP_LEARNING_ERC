@@ -164,3 +164,101 @@ git push
 ```
 
 Nếu chưa commit phần ablation RoBERTa thì thêm `configs/ablation_roberta/ scripts/run_ablation.py` vào lệnh `git add`. Video, checkpoint và `outputs/` đều đã nằm trong `.gitignore`.
+
+## 8. Tuần 3 của D (Tuấn, 12/12/2026): thử thêm video, đo, video dự phòng
+
+Chạy trên laptop **chỉ có CPU** (không GPU), checkpoint `secnet_roberta_s44/best.pt` + 5 fold RoBERTa lấy từ `secnet_demo_files.zip` trên Drive nhóm. `pytest tests/`: 83 đạt, 3 bỏ qua (cần CUDA).
+
+### 8.1. Video thử có nhãn
+
+`scripts/make_demo_videos.py` dựng video sóng âm từ **âm thanh thật** của MELD (các wav của bước chuẩn bị dữ liệu), mỗi video là một hội thoại phát liền, kèm file JSON ghi người nói, câu và cảm xúc thật của từng câu. Không tổng hợp giọng nói.
+
+- 5 video **test** (hội thoại 2, 3, 4, 8, 13; 22–36 giây; 2–3 người; mỗi video ≥ 3 cảm xúc): dùng để báo cáo.
+- 6 video **dev** (hội thoại 2, 6, 7, 9, 10, 11): chỉ dùng để thử tham số, không nhìn test khi chọn.
+
+5 video test đã được thêm vào mục video mẫu của app (thư mục `outputs/demo_examples/examples/`, không có trong git).
+
+### 8.2. Kết quả (`scripts/evaluate_demo.py`)
+
+Mỗi câu thật lấy cảm xúc của câu demo trùng thời gian nhiều nhất. "Ranh giới đúng" là cùng checkpoint chạy trên chính các câu thật (chữ, người nói, đoạn âm thanh của MELD), tức bước 1–4 hoàn hảo.
+
+| 5 video test, 42 câu | Khớp người nói | WER | Acc cảm xúc | wF1 cảm xúc |
+| --- | --- | --- | --- | --- |
+| Chọn đúng số người nói | 0,573 | 0,241 | 0,381 | 0,378 |
+| Số người nói "Tự động" | 0,556 | 0,241 | 0,310 | 0,311 |
+| Ranh giới đúng (không qua bước 1–4) | | | 0,619 | 0,600 |
+
+Mẫu rất nhỏ (42 câu), chỉ để kiểm tra demo, không thay cho kết quả trên tập test. Kết luận: mô hình trên câu chuẩn cho wF1 0,60, khớp với kết quả đánh giá của nhóm; bước 1–4 làm mất khoảng 22 điểm; nên chọn số người nói thay vì để "Tự động".
+
+Chạy lại trong môi trường cài mới theo README (8.8), cùng video, cùng checkpoint: dòng "ranh giới đúng" giữ nguyên (0,619 / 0,600; dev 0,690 / 0,685), còn các dòng demo dao động vì bản thư viện tách người nói/ASR khác:
+
+| 5 video test, môi trường mới | Khớp người nói | WER | Acc | wF1 |
+| --- | --- | --- | --- | --- |
+| Chọn đúng số người nói | 0,606 | 0,231 | 0,333 | 0,337 |
+| Số người nói "Tự động" | 0,418 | 0,230 | 0,286 | 0,299 |
+
+Nên báo cáo demo dưới dạng khoảng (wF1 khoảng 0,34–0,38 khi chọn đúng số người nói), không phải một con số.
+
+### 8.3. Mất điểm ở đâu (trên dev, 58 câu)
+
+| Đầu vào cho mô hình | Acc | wF1 |
+| --- | --- | --- |
+| Câu thật: chữ thật, người nói thật | 0,690 | 0,685 |
+| Thay người nói bằng kết quả tách người nói | 0,707 | 0,703 |
+| Thay chữ bằng chữ của ASR | 0,534 | 0,488 |
+| Thay cả hai | 0,569 | 0,538 |
+| Demo đầy đủ (thêm ghép câu của bước 4) | 0,483 | 0,445 |
+
+- **Người nói gán sai gần như không làm giảm cảm xúc.** Ngưỡng phân cụm 0,15–0,35 cho độ khớp người nói 0,52–0,61, không ngưỡng nào hơn hẳn 0,35, nên giữ nguyên.
+- **ASR:** WER của `base.en` 0,238, `small.en` 0,226, `medium.en` 0,225 (chậm hơn 2 và 4 lần). Phần lớn "lỗi" còn lại do chính nhãn MELD lệch với âm thanh (ví dụ nhãn chỉ ghi "A" trong khi audio nói "A play-doh barber shop?", hoặc một câu bị lặp do cắt clip chồng nhau), nên đổi mô hình ASR không đáng. Giữ `base.en`.
+- **VAD của ASR:** ở `test_dialogue_4`, VAD cắt mất 4 câu đầu (tiếng kêu ngắn "Ohh!", "What?"); tắt VAD lấy lại đủ 9/9 câu và WER của video đó giảm 0,40 → 0,31. Nhưng trên 6 video dev, tắt VAD làm WER tăng 0,252 → 0,263 (lặp từ); tắt VAD + `condition_on_previous_text` được 0,244, hơn không đáng kể. Giữ VAD.
+- **Ghép câu:** bỏ việc ngắt ở dấu câu (để một câu = một lượt nói như MELD) làm acc giảm còn 0,40–0,43; nới khoảng nghỉ lên 1,0 giây không đổi acc. Giữ quy tắc hiện tại.
+
+Vì vậy **không đổi tham số nào của bước 1–4**: các thay đổi thử đều không tốt hơn rõ rệt trên dev.
+
+Thời gian trên CPU (video 22–36 giây): bước 1–4 từ 8 đến 35 giây; cảm xúc 2–9 giây, riêng video đầu tiên của mỗi lần chạy 26–35 giây vì phải nạp 5 RoBERTa.
+
+### 8.4. Giao diện
+
+- Video mẫu có nhãn tên file (video sóng âm bắt đầu bằng khung đen nên ảnh thu nhỏ trước đây đều đen, không phân biệt được).
+- Nới cột "Người nói" để `SPEAKER_00` không bị xuống dòng.
+
+### 8.5. Video demo dự phòng
+
+`scripts/record_demo.py` điều khiển app thật bằng Playwright (Chrome) và quay màn hình (không có tiếng): chọn video `test_dialogue_13` → 2 người nói → phân tích → bấm một dòng để phát lại → biểu đồ theo thời gian → tỉ lệ cảm xúc → đổi tên Roger/Phoebe. Kết quả: `outputs/demo_backup/demo_backup_test_dialogue_13.mp4` (1 phút 25 giây, 1440×900, đã giải mã trọn), cùng 11 ảnh chụp từng bước. Khoảng 40 giây giữa video là thời gian xử lý thật trên CPU.
+
+Bản có tiếng: `demo_backup_test_dialogue_13_with_sound.mp4` (1 phút 55 giây) phát đoạn hội thoại gốc có âm thanh thật trước (35,8 giây), rồi tới phần quay app (không tiếng). Đã kiểm tra: có luồng âm thanh AAC, đoạn đầu có tiếng (mean −37 dB), đoạn quay app im lặng, giải mã trọn không lỗi.
+
+Trong video này có lỗi thật để lưu ý khi thuyết trình: 3 câu cuối của Roger ("you're all like, oh, define me… I need love") bị gán cho Phoebe. Quay lại lần hai vẫn ra lỗi này. Chạy dòng lệnh ở môi trường mới (8.8) thì 3 câu đó lại gán đúng cho Roger, tức kết quả tách người nói phụ thuộc bản thư viện.
+
+### 8.6. Nghe kiểm tra (chưa làm)
+
+`scripts/make_listening_sheet.py` tạo `outputs/demo_eval/listening_sheet.csv`: 42 câu demo của 5 video test, mỗi dòng có câu MELD trùng thời gian, kèm 2 cột để điền `transcript_ok`, `speaker_ok`. **Chưa có người nghe xác nhận**; các số ở 8.2 là so tự động với nhãn MELD.
+
+### 8.7. Video thật có hình người (không có nhãn)
+
+Hai video phỏng vấn tiếng Anh giấy phép CC BY 3.0 trên Wikimedia Commons (không đưa vào git), kiểm SHA1 khớp Commons:
+
+| Video | Thời lượng | Câu | Bước 1–4 / cảm xúc (CPU) |
+| --- | --- | --- | --- |
+| "Interview with Barbara Firth.webm" (656×480, vp8/vorbis) | 139 s | 24–25 | 82–119 s / 33–39 s |
+| "Emma Stone talks The Amazing Spiderman @ Comicon.webm" (1280×720, vp9/opus) | 92 s | 12 | 69 s / 31–35 s |
+
+Demo chạy trọn với cả "Tự động" và 2 người nói, đọc được webm có hình. Chữ ASR đọc hợp lý. Tách người nói **có thể sai** (chưa nghe xác nhận): video Emma Stone chỉ có một người trả lời, nhưng hai đoạn bị gán `SPEAKER_01`, trong đó một chỗ đổi người nói ngay giữa câu ("…and it's is because | there are so many people…"). Cảm xúc chủ yếu joy/neutral, hợp với nội dung, nhưng không có nhãn để đo.
+
+### 8.8. Cài lại từ đầu theo README
+
+Bản sao sạch của repo (chỉ file trong git) + venv mới trên máy này, cài `requirements.txt` và `requirements-demo.txt`, tải model ONNX bằng `scripts/download_demo_models.py` (hash khớp `sources.json`), giải nén `secnet_demo_files.zip`. Phát hiện và sửa 2 lỗi:
+
+- `av` 19 bỏ tham số `metadata_errors` mà `faster-whisper` 1.2.1 truyền vào, nên bước ASR báo `TypeError: open() got an unexpected keyword argument 'metadata_errors'`. Đã ghim `av>=11,<19` trong `requirements-week1-demo.txt`.
+- `test_text_preprocessing_reproduces_training_data` chỉ kiểm `vocab.json` nhưng lại đọc `dev_utterances.csv`, nên lỗi khi chỉ có file từ zip. Đã đổi điều kiện bỏ qua.
+
+Sau khi sửa: 82 test đạt, 4 bỏ qua; dòng lệnh demo và `evaluate_demo.py` chạy trọn. Vẫn là máy Windows CPU này, chưa thử trên máy khác.
+
+```bash
+python scripts/make_demo_videos.py --wav-root <thư mục wav của bước chuẩn bị dữ liệu> --split test --count 5
+python scripts/evaluate_demo.py outputs/demo_videos --num_speakers true      # hoặc auto
+python scripts/make_listening_sheet.py outputs/demo_eval/demo_videos_true.json
+python -m demo.app --port 7861 &   python scripts/record_demo.py --url http://127.0.0.1:7861 \
+    --video outputs/demo_examples/examples/test_dialogue_13.mp4 --speakers 2 --names Roger Phoebe --row 6
+```

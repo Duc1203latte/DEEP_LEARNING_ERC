@@ -192,7 +192,9 @@ def build(pipe, examples):
             with gr.Column(scale=3):
                 video = gr.Video(label="Video", sources=["upload"], height=320)
                 if examples:
-                    gr.Examples(examples=[[str(p)] for p in examples], inputs=[video], label="Video mẫu (âm thanh MELD dev)")
+                    # waveform videos start on a black frame, so name each thumbnail
+                    gr.Examples(examples=[[str(p)] for p in examples], inputs=[video], example_labels=[p.stem for p in examples],
+                                label="Video mẫu (âm thanh thật của MELD dev/test, hình là sóng âm)")
             with gr.Column(scale=2):
                 n_spk = gr.Dropdown(["Tự động", "1", "2", "3", "4", "5", "6"], value="Tự động", label="Số người nói",
                                     info="Biết trước số người thì chọn, tách người nói sẽ chính xác hơn.")
@@ -204,7 +206,7 @@ def build(pipe, examples):
                 gr.Markdown("Bấm vào một dòng để phát lại đúng đoạn đó.")
                 with gr.Row():
                     table = gr.Dataframe(value=pd.DataFrame(columns=COLUMNS), interactive=False, wrap=True, scale=3,
-                                         column_widths=["4%", "12%", "10%", "36%", "14%", "9%", "15%"])
+                                         column_widths=["4%", "12%", "13%", "33%", "14%", "9%", "15%"])
                     clip = gr.Video(label="Đoạn đã chọn", autoplay=True, interactive=False, scale=1, height=260)
             with gr.Tab("Cảm xúc theo thời gian"):
                 gr.Markdown("Mỗi hàng là một người nói, mỗi thanh là một câu (từ lúc bắt đầu đến lúc kết thúc), "

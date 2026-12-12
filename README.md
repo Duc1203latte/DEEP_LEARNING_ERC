@@ -438,7 +438,7 @@ Những điểm doc kiến trúc chưa nói rõ, nay đã chốt. Code phải th
 
 ## 9. Demo
 
-Đã chạy được trọn từ video đến kết quả (11/12/2026). Ghi chú chi tiết: `docs/DEMO_NOTES.md`.
+Đã chạy được trọn từ video đến kết quả (11/12/2026). Ghi chú chi tiết: `docs/DEMO_NOTES.md`. Thử trên 5 video test có nhãn, đo từng bước và quay video dự phòng (12/12/2026, chạy CPU): mục 8 của file đó.
 
 ```bash
 pip install -r requirements-demo.txt

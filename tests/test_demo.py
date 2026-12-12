@@ -34,7 +34,7 @@ def test_token_ids_truncate_then_unknown():
     assert token_ids("", vocab) == []
 
 
-@pytest.mark.skipif(not (DATA / "vocab.json").exists(), reason="needs data/meld_processed")
+@pytest.mark.skipif(not (DATA / "dev_utterances.csv").exists(), reason="needs the full data/meld_processed")
 def test_text_preprocessing_reproduces_training_data():
     import pandas as pd
 
