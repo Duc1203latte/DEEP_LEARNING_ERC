@@ -10,11 +10,12 @@ from src.models.attention import MultiHeadAttention
 class Fusion(nn.Module):
     """config key: model.fusion (gated | concat), model.fusion_heads"""
 
-    def __init__(self, d_model: int = 256, num_heads: int = 4, mode: str = "gated"):
+    def __init__(self, d_model: int = 256, num_heads: int = 4, mode: str = "gated", text_dropout: float = 0.0):
         super().__init__()
         if mode not in ("gated", "concat"):
             raise ValueError(f"unknown fusion mode: {mode}")
         self.mode = mode
+        self.text_dropout = text_dropout
         self.attn = MultiHeadAttention(d_model, num_heads)
         self.gate = nn.Linear(d_model * 2, d_model)
         self.proj = nn.Linear(d_model * 2, d_model)
@@ -22,6 +23,10 @@ class Fusion(nn.Module):
         # Ablation 2 (model.use_text=false): query học được thay h_t, vector học được khi thiếu audio.
         self.q0 = nn.Parameter(torch.zeros(1, 1, d_model))
         self.e_noaudio = nn.Parameter(torch.zeros(1, 1, d_model))
+        # Modality dropout (train-time only): with p=text_dropout, hide h_t for a random subset
+        # of utterances so the gate can't just learn g=0 and ride on text alone (gate/modality
+        # collapse - MELD's text dominance makes this the easy local minimum otherwise).
+        self.e_notext = nn.Parameter(torch.zeros(1, 1, d_model))
 
     def forward(self, A: Tensor, frame_mask: Tensor, has_audio: Tensor, h_t: Tensor = None) -> Tensor:
         """
@@ -45,6 +50,10 @@ class Fusion(nn.Module):
             no_audio = self.e_noaudio.expand(B, N, d_model)
             a = torch.where(has_audio.unsqueeze(-1), a, no_audio)
             return self.norm(a)
+
+        if self.training and self.text_dropout > 0:
+            keep = torch.rand(B, N, 1, device=h_t.device) >= self.text_dropout
+            h_t = torch.where(keep, h_t, self.e_notext.expand(B, N, d_model))
 
         if self.mode == "gated":
             query = h_t.reshape(B * N, 1, d_model)

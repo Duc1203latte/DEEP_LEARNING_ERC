@@ -46,7 +46,7 @@ class SECNet(nn.Module):
         if m["use_audio"]:
             a = m["audio"]
             self.audio_encoder = AudioEncoder(a["n_mels"], tuple(a["channels"]), a["hidden"])
-            self.fusion = Fusion(d, m["fusion_heads"], m["fusion"])
+            self.fusion = Fusion(d, m["fusion_heads"], m["fusion"], m.get("fusion_text_dropout", 0.0))
         else:
             self.norm = nn.LayerNorm(d)   # text only: same as fusion's no-audio path, x = LayerNorm(h_t)
 

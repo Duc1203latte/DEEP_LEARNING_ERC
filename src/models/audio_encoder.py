@@ -25,6 +25,9 @@ class AudioEncoder(nn.Module):
 
     def __init__(self, n_mels: int = 80, channels=(32, 64, 64), hidden: int = 128):
         super().__init__()
+        # Raw log-mel has no normalization before this point; BatchNorm2d(1) gives the CNN
+        # a zero-mean/unit-variance input per mel bin, same role as CMVN in speech pipelines.
+        self.input_norm = nn.BatchNorm2d(1)
         chans = [1, *channels]
         self.cnn = nn.Sequential(*[_conv_block(chans[i], chans[i + 1]) for i in range(len(channels))])
 
@@ -59,6 +62,7 @@ class AudioEncoder(nn.Module):
         lengths_real = lengths_flat[idx]  # (M,), số khung thật trước khi pool
 
         x_real = x_real.unsqueeze(1)  # (M, 1, F, n_mels)
+        x_real = self.input_norm(x_real)
         x_real = self.cnn(x_real)  # (M, C, F//8, n_mels//8)
         M, C, Fp, Mp = x_real.shape
         x_real = x_real.permute(0, 2, 1, 3).reshape(M, Fp, C * Mp)  # (M, F//8, C * n_mels//8)

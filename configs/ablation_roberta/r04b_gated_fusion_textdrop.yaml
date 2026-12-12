@@ -1,0 +1,5 @@
+# Variant of row 4 (gated fusion): adds fusion_text_dropout to fight gate/modality collapse.
+# Compare test wF1/mF1 against r04_gated_fusion to see if this actually helps audio contribute.
+_base_: r04_gated_fusion.yaml
+model:
+  fusion_text_dropout: 0.3

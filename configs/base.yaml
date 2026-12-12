@@ -43,6 +43,7 @@ model:
     channels: [32, 64, 64]
     hidden: 128             # per direction
   fusion_heads: 4           # block 3
+  fusion_text_dropout: 0.0  # block 3: train-time prob of hiding h_t per utterance (gate/modality collapse fix)
   speaker:                  # block 4, 4b
     max_speakers: 10
     num_global_speakers: 7  # 6 main characters + other
