@@ -8,7 +8,7 @@ output_dir: outputs
 data:
   root: data/meld_processed
   max_frames: 640           # p90 train = 634 frames; keeps ~90% of utterances uncropped vs the 1000-frame cap
-  num_workers: 2
+  num_workers: 0            # local-only: 2 crashes with "DataLoader worker exited unexpectedly" on this Windows box
   text_features: null       # B2: name of {split}_<name>.pt in data.root (e.g. text_roberta_ft); null = GloVe tokens only
   text_fold_agg: mean       # dev/test vectors: mean of the 5 fold models | "0".."4" = one fold model
 
